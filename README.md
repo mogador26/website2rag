@@ -1,7 +1,10 @@
-# RAG pour site web statique {HTML,PDF,images}
+# RAG pour site Jekyll statique (HTML + PDF + Markdown + texte + images)
 
-Indexe le site construit (ex: dossier `public/`), puis répond aux questions en français
-avec citations des pages et des PDF (`#page=N`).
+Indexe un dossier de site construit (`public/`) : fichiers `.html`, `.pdf`, `.md`, `.txt` et, en option, images.
+Répond ensuite aux questions en français, avec citations des pages et des PDF (`#page=N`).
+
+**Robustesse** : un fichier absent (lien symbolique cassé, supprimé en cours de route), illisible ou corrompu est
+signalé puis ignoré ; l'indexation continue et un récapitulatif des fichiers ignorés est affiché à la fin.
 
 ## Installation
 
@@ -57,16 +60,47 @@ python ask.py "..." --rerank        # reranker : plus précis, plus lent
 python eval.py rag_site_statique.xlsx
 ```
 
+## Docker
+
+```bash
+cp .env.example .env                 # configurer le LLM (voir plus haut)
+# placer le site construit dans ./public (ou adapter le volume dans docker-compose.yml)
+
+docker compose build
+docker compose run --rm rag index.py /site --base-url https://monsite.fr --fast-pdf
+docker compose run --rm rag ask.py "Quels sont les tarifs ?"
+docker compose run --rm rag ask.py          # mode interactif
+```
+
+- L'index et le cache des modèles sont dans le volume Docker `rag_data` (monté sur `/data`) : ils survivent aux conteneurs.
+  Pour repartir de zéro : `docker compose down -v`.
+- Le premier lancement télécharge `bge-m3` (~2 Go) dans ce volume ; `--build-arg PRELOAD_MODEL=1` l'embarque dans l'image.
+- Image en PyTorch CPU. Avec **Ollama sur la machine hôte**, utiliser `LLM_BASE_URL=http://host.docker.internal:11434/v1`.
+- Pour `eval.py`, monter le classeur : `docker compose run --rm -v "$PWD/rag_site_statique.xlsx:/app/rag_site_statique.xlsx" rag eval.py rag_site_statique.xlsx`.
+- Pour Anthropic : `EXTRA_PIP: anthropic` dans la section `build.args` du compose.
+
 ## Options d'indexation
 
 | Option | Effet |
 |---|---|
 | `--no-pdf` | ignore tous les PDF |
+| `--no-md` | ignore les fichiers Markdown (`.md`) |
+| `--no-txt` | ignore les fichiers texte (`.txt`) |
 | `--images` | décrit les images avec le LLM configuré (désactivé par défaut) |
 | `--no-images` | n'indexe pas les images (l'emporte sur `--images`) |
 | `--exclude MOTIF` | ignore les fichiers dont le chemin relatif correspond au motif (ex. `'docs/*'`, `'*.pdf'`) ; répétable |
 | `--fast-pdf` | extraction PDF rapide, sans mise en page ni OCR |
 | `--full` | réindexe tout depuis zéro |
+
+**Fichiers `.md` et `.txt`** : pour un `.md`, l'en-tête YAML Jekyll est retiré et le titre vient de `title`
+(sinon du premier `# `, sinon du nom de fichier). Un `.txt` est découpé par paragraphes et titré par son nom de fichier.
+Ils sont cités par l'URL du fichier lui-même. Les balises Liquid (`{% ... %}`) ne sont pas interprétées.
+Écarter les fichiers utilitaires avec `--exclude 'robots.txt'`. Les dossiers `.git`, `node_modules`, `__pycache__`,
+`venv`, `.venv` (et tout dossier contenant `pyvenv.cfg`) ne sont jamais parcourus.
+
+**Fichiers défaillants** : en cas d'erreur sur un fichier, son ancienne version indexée est conservée (ou, si l'échec
+survient en cours de remplacement, ses fragments sont retirés pour ne laisser aucun état partiel) et il est retenté à la
+prochaine exécution. Les erreurs globales (dossier introuvable, dépendance manquante, LLM mal configuré) arrêtent toujours le programme.
 
 **Exclusions** : un fichier exclu n'est pas traité, mais s'il était déjà indexé il reste dans l'index.
 Pour retirer des contenus déjà indexés, relancer avec `--full` et les mêmes exclusions.
@@ -79,6 +113,9 @@ Pour retirer des contenus déjà indexés, relancer avec `--full` et les mêmes 
 | `common.py` | Embeddings, base vectorielle, recherche hybride (vecteurs + BM25, fusion RRF), reranker |
 | `llm.py` | Accès au LLM indépendant du fournisseur (API compatible OpenAI ou Anthropic) |
 | `ask.py` | Question → recherche → réponse du LLM configuré, avec sources |
+| `AGENTS.md` | Consignes pour les agents de code et contributeurs |
+| `specs/constitution.md`, `specs/001-rag-site-statique/` | Spec Driven Development : principes, `spec.md` (quoi), `plan.md` (comment), `tasks.md` (tâches) |
+| `Dockerfile`, `docker-compose.yml` | Exécution en conteneur |
 | `eval.py` | Calcule le rang de la bonne page pour chaque question du classeur et le recall@k |
 | `rag_site_statique.xlsx` | Architecture, plan de travail, inventaire, jeu d'évaluation, pièges |
 

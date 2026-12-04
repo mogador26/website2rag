@@ -1,0 +1,64 @@
+# Tâches — RAG pour site statique Jekyll
+
+Dérivées de [`spec.md`](spec.md) et [`plan.md`](plan.md). `[x]` = réalisé, `[ ]` = à faire.
+`[P]` = parallélisable. Chaque tâche renvoie aux exigences (FR / NFR) ou scénarios (AS) qu'elle couvre.
+
+## Phase 1 — Socle
+- [x] T001 Structure du dépôt, `requirements.txt` (avec `pymupdf4llm<2`), `.env.example`, `.gitignore` — NFR-005
+- [x] T002 `common.py` : modèle d'embeddings, collection Chroma persistante (cosinus), dossier `RAG_DB` — NFR-001
+- [x] T003 `llm.py` : interface `complete()`, fournisseurs `openai` (compatible) et `anthropic`, `LLM_MODEL` obligatoire — FR-012, AS4.1–4.4
+
+## Phase 2 — Indexation (US2, US3)
+- [x] T010 Extraction HTML (`<main>`/`<article>`/`<body>`, retrait du bruit) → Markdown — FR-002
+- [x] T011 Découpage par section avec préfixe de titres, taille bornée — FR-003
+- [x] T012 Extraction PDF par page, numéros de page, signalement des pages sans texte — FR-004
+- [x] T013 Construction des URLs citables (`--base-url`, `index.html` → dossier, `#page=N`) — FR-005
+- [x] T014 Manifeste SHA-256, suppression par `source`, nettoyage des fichiers disparus — FR-006, AS2.2–2.4
+- [x] T015 Validation du dossier et message explicite si vide ou inexistant — FR-013
+- [x] T016 Progression fichier par fichier + `--fast-pdf` — AS2.5, AS3.5, NFR-003
+- [x] T017 Options `--no-pdf`, `--no-images`, `--exclude` ; fichiers exclus conservés — FR-010, AS3.1–3.4
+- [x] T018 Images : collecte, déduplication, redimensionnement, description via LLM, cache — FR-011, NFR-006
+
+## Phase 3 — Recherche et réponse (US1)
+- [x] T020 Recherche hybride (vecteurs + BM25) avec fusion RRF — FR-007
+- [x] T021 Reranker optionnel (`--rerank`) — FR-007
+- [x] T022 `ask.py` : contexte numéroté, prompt système, citations, mode interactif — FR-008, FR-009, AS1.1–1.4
+
+## Phase 4 — Évaluation (US5)
+- [x] T030 Classeur Excel : architecture, plan, inventaire, jeu d'évaluation — FR-014
+- [x] T031 `eval.py` : rang par question, recall@k, écriture dans un nouveau classeur — AS5.1, AS5.2
+
+## Phase 5 — Déploiement (US6)
+- [x] T040 `Dockerfile` (PyTorch CPU, non-root, volume `/data`) et `docker-compose.yml` — FR-015, AS6.2
+- [ ] T041 **Valider la construction de l'image** et un cycle index → question en conteneur — AS6.1 *(jamais exécuté : pas de démon Docker à la rédaction)*
+
+## Phase 5b — Formats texte et robustesse (US7, US8)
+- [x] T070 Lecture `.md` / `.txt` avec détection d'encodage, retrait de l'en-tête YAML, titre, découpage — FR-016, FR-017, AS7.1–7.4
+- [x] T071 Options `--no-md`, `--no-txt` ; élagage de `.git`, `node_modules`, `venv`… — FR-001, FR-010, AS7.5, AS7.6
+- [x] T072 Traitement fichier par fichier dans un `try/except` : avertissement, poursuite, récapitulatif final — FR-018, AS8.1, AS8.2, AS8.4
+- [x] T073 Extraction avant suppression ; conservation de l'ancienne version ou nettoyage sans état partiel — FR-019, AS8.3
+- [x] T074 Images introuvables signalées ; échec de description non bloquant — FR-020, AS8.5
+- [x] T075 Manifeste et cache illisibles reconstruits avec avertissement — FR-021, AS8.6
+- [x] T076 `--full` exécuté seulement après validation du dossier — FR-022, AS8.7
+- [x] T077 Vérification manuelle sur mini-site (lien cassé, PDF corrompu, image absente, `node_modules`, `venv`, `.txt` en Windows-1252, `.md` avec en-tête) — SC-006
+- [ ] T078 [P] Convertir ce scénario de T077 en tests `pytest` automatisés (rattaché à T050)
+
+## Phase 6 — Qualité (à faire)
+- [ ] T050 [P] Suite `pytest` reprenant les scénarios AS2.1–2.4, AS3.1–3.4, AS4.3–4.4 avec faux encodeur déterministe (mini-site : 2 HTML + 1 PDF) — Constitution VI
+- [ ] T051 [P] Test de `llm.py` contre un faux serveur compatible OpenAI (texte, image, modèle manquant)
+- [ ] T052 Test d'intégration optionnel de la voie `anthropic` avec une clé de test — AS4.2 *(voie jamais testée avec un appel réel)*
+- [ ] T053 Constituer le jeu d'**au moins 30 questions réelles** et mesurer le recall@5 de référence — SC-001
+- [ ] T054 Mesurer SC-003 et SC-005 (citations valides ; refus hors sujet) sur ce jeu — `[NEEDS CLARIFICATION]` méthode
+- [ ] T055 Intégration continue : `py_compile`, `pytest`, build Docker
+
+## Phase 7 — Évolutions candidates (à arbitrer, voir spec §8)
+- [ ] T060 OCR des PDF scannés (Tesseract / `ocrmypdf` / modèle de vision) + installation dans l'image Docker
+- [ ] T061 Écriture incrémentale du manifeste (reprise après plantage sans retraitement complet) — NFR-004
+- [ ] T062 Stocker le chemin relatif et composer l'URL à la requête (supprime le `--full` après changement de `--base-url`)
+- [ ] T063 Persister l'index BM25 / invalider son cache par empreinte de contenu
+- [ ] T064 API HTTP (FastAPI) hébergée à part + widget de chat pour le site statique
+- [ ] T065 Mémoire de conversation (reformulation de la question avec l'historique)
+
+## Règle de mise à jour
+Une évolution suit l'ordre **spec → plan → tâches → code → test**. Une tâche n'est cochée que lorsque ses scénarios
+d'acceptation passent. Toute divergence code/spec se corrige dans la spec d'abord.
