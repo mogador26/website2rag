@@ -4,4 +4,6 @@ venv/
 .venv/
 _site/
 __pycache__/
+site/
+public/
 evaluation_resultats.xlsx

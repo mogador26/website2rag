@@ -72,6 +72,35 @@ ou PDF (avec numéro de page) d'où elle provient.
 - **AS6.1** — *Quand* je construis l'image et lance une indexation avec le site monté en lecture seule, *alors* l'index persiste dans un volume entre deux exécutions.
 - **AS6.2** — Le conteneur s'exécute sans privilèges root.
 
+### US9 — Des réponses fiables : refuser quand il n'y a rien de pertinent (P1)
+*En tant que lecteur, je préfère un « je n'ai rien trouvé » à une réponse inventée à partir d'extraits sans rapport.*
+
+- **AS9.1** — *Étant donné* une question dont le meilleur extrait est sous le seuil de pertinence, *quand* je la pose à `ask.py`, *alors* le LLM n'est **pas appelé**, un message indique qu'aucune information pertinente n'a été trouvée, et les pages les plus proches sont proposées.
+- **AS9.2** — Le seuil porte sur la similarité cosinus du meilleur extrait (`RAG_MIN_SIM`) ; avec `--rerank`, sur le score du reranker (`RAG_MIN_RERANK`). Chaque seuil est surchargeable en ligne de commande. Sans signal de pertinence (recherche par mots-clés seule), on ne refuse pas.
+- **AS9.3** — `--debug` affiche les scores de chaque extrait et la raison du refus ou de l'acceptation.
+
+### US10 — Une recherche qui comprend la morphologie du français (P1)
+- **AS10.1** — *Étant donné* une page contenant « adhérents », *quand* je cherche « adhérent » (ou l'inverse), *alors* la recherche par mots-clés la retrouve (singulier/pluriel, accents, dérivés réguliers).
+- **AS10.2** — Les mots vides français (« les », « de », « sont »…) ne contribuent pas au score ; les nombres sont conservés.
+- **AS10.3** — La lemmatisation est désactivable (`RAG_STEM_LANG=none`) et ne demande **aucune réindexation** (l'index lexical est reconstruit en mémoire).
+
+### US11 — Ne pas mélanger des index incompatibles (P1)
+- **AS11.1** — L'indexation enregistre le modèle d'embeddings et le préfixe de documents dans `index_meta.json`.
+- **AS11.2** — *Quand* `RAG_EMBED_MODEL` (ou le préfixe) diffère de l'index, *alors* la recherche **et** l'indexation incrémentale s'arrêtent avec un message qui indique les deux modèles et la marche à suivre ; `index.py --full` reconstruit et réenregistre.
+- **AS11.3** — Un index créé avant l'existence de ce garde-fou fonctionne, avec un avertissement unique ; le prochain `index.py` enregistre le modèle courant.
+- **AS11.4** — Les modèles de type e5 reçoivent automatiquement les préfixes `query: ` (questions) et `passage: ` (documents) ; `RAG_QUERY_PREFIX` et `RAG_DOC_PREFIX` permettent de les fixer, y compris vides.
+
+### US12 — Des extraits variés, sans doublon (P1)
+- **AS12.1** — Deux extraits dont le texte est identique ou quasi identique (similarité de Jaccard des mots ≥ 0,9, titre de contexte exclu) n'apparaissent qu'une fois ; le mieux classé est gardé.
+- **AS12.2** — Au plus `RAG_MAX_PER_SOURCE` extraits (3 par défaut, 0 = sans plafond) viennent de la même source ; si cela laisse moins de `k` résultats, on complète avec les extraits écartés.
+
+### US13 — Mesurer pour améliorer (P1)
+- **AS13.1** — `eval.py` affiche recall@1, @3, @5, @10 et le MRR.
+- **AS13.2** — Il liste les questions échouées avec la page attendue, le rang obtenu et les trois premières pages remontées.
+- **AS13.3** — Une question marquée `HORS-SUJET` en colonne B (ou dans le CSV) mesure le refus de répondre : « faux refus » (questions pertinentes refusées) et « refus corrects » (hors-sujet refusés), et déclenche un tableau de calibrage du seuil avec le seuil le plus strict sans faux refus.
+- **AS13.4** — `--compare` met côte à côte : vecteurs seuls, mots-clés seuls, hybride sans plafond, hybride (défaut), hybride + reranker.
+- **AS13.5** — `--csv` exporte le détail par question et par configuration ; `--min-recall X` termine avec le code 1 si le recall@k courant est inférieur à X (intégration continue). Les questions pertinentes se lisent aussi dans un CSV.
+
 ### US7 — Indexer aussi les fichiers `.md` et `.txt` (P1)
 *En tant que mainteneur, je veux que les documents Markdown et texte du dossier soient indexés comme les pages et les PDF.*
 
@@ -110,7 +139,7 @@ ou PDF (avec numéro de page) d'où elle provient.
 | FR-011 | Les images DOIVENT pouvoir être décrites par un LLM multimodal (option explicite), avec cache, en ignorant les images trop petites ou décoratives. | US3 |
 | FR-012 | Tout appel au LLM DOIT passer par une interface unique indépendante du fournisseur ; aucun modèle par défaut. | US4 |
 | FR-013 | Un dossier inexistant ou sans fichier exploitable DOIT provoquer un arrêt avec un message explicite. | US2 |
-| FR-014 | Le système DOIT fournir un outil d'évaluation (recall@k) à partir d'un classeur de questions. | US5 |
+| FR-014 | Le système DOIT fournir un outil d'évaluation (recall@k) à partir d'un classeur de questions. | US5, US13 |
 | FR-015 | Le système DOIT fournir une image Docker non-root avec index persistant. | US6 |
 | FR-016 | Pour un `.md`, le système DOIT retirer l'en-tête YAML, déterminer le titre (en-tête, sinon premier `#`, sinon nom du fichier) et découper par section. | US7 |
 | FR-017 | Pour un `.txt`, le système DOIT découper par paragraphes sous le titre « nom du fichier », sans interpréter `#` comme un titre. Les fichiers texte DOIVENT être lus en UTF-8, à défaut en Windows-1252. | US7 |
@@ -119,6 +148,12 @@ ou PDF (avec numéro de page) d'où elle provient.
 | FR-020 | Les images référencées mais introuvables, et les échecs de description d'image, DOIVENT être signalés sans interrompre l'indexation. | US8 |
 | FR-021 | Un manifeste ou un cache d'images illisible DOIT être reconstruit avec avertissement, sans arrêt. | US8 |
 | FR-022 | Aucune modification de l'index ne DOIT avoir lieu avant la validation du dossier d'entrée (y compris le vidage de `--full`). | US8 |
+| FR-023 | `ask.py` DOIT refuser de répondre, sans appeler le LLM, quand le meilleur extrait est sous le seuil de pertinence, et proposer les pages les plus proches. Seuils configurables (variables et options). | US9 |
+| FR-024 | La recherche par mots-clés DOIT lemmatiser en français, retirer les mots vides, ignorer accents et casse, conserver les nombres ; désactivable. | US10 |
+| FR-025 | Le système DOIT enregistrer le modèle d'embeddings (et le préfixe de documents) de l'index et DOIT refuser tout usage avec un modèle ou un préfixe différent, sauf reconstruction `--full`. | US11 |
+| FR-026 | Les préfixes de requête et de document DOIVENT être appliqués selon le modèle (automatiques pour e5) et configurables. | US11 |
+| FR-027 | Les résultats DOIVENT être dédoublonnés (texte identique ou quasi identique) et plafonnés par source avec complément. | US12 |
+| FR-028 | L'outil d'évaluation DOIT fournir recall@k, MRR, la liste des échecs, la mesure du refus (questions HORS-SUJET), le calibrage des seuils, la comparaison de configurations, l'export CSV et un code de sortie utilisable en CI. | US13 |
 
 ## 5. Exigences non fonctionnelles
 
@@ -158,7 +193,7 @@ ou PDF (avec numéro de page) d'où elle provient.
 | SC-006 | Sur un jeu contenant un lien cassé, un PDF corrompu et une image absente, l'indexation va à son terme (code de sortie 0), tous les autres fichiers sont indexés et le récapitulatif nomme chacun de ces trois problèmes. |
 | SC-003 | 100 % des réponses obtenues sur le jeu d'évaluation citent au moins une URL présente dans l'index. |
 | SC-004 | Passer d'un fournisseur de LLM à un autre ne nécessite **aucune modification de code**. |
-| SC-005 | Les questions hors sujet du jeu d'évaluation reçoivent une réponse « information absente » sans invention `[NEEDS CLARIFICATION : méthode de mesure]`. |
+| SC-005 | Les questions hors sujet du jeu d'évaluation (marquées `HORS-SUJET`) sont refusées : **refus corrects ≥ 90 %** avec **0 % de faux refus** (mesurés par `eval.py`) `[NEEDS CLARIFICATION : cibles à confirmer]`. Les seuils par défaut sont des points de départ prudents, **non calibrés sur le site réel** (T090). |
 
 ## 8. Hypothèses, risques et hors périmètre
 

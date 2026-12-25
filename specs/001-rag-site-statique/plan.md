@@ -133,15 +133,21 @@ Les messages sont explicites en français ; un `FileNotFoundError` est expliqué
 **URLs** : `index.html` → dossier parent ; préfixe `--base-url` s'il est fourni ; ancre `#page=N` pour les PDF.
 
 ### 4.2 `common.py` — recherche
-- `embed(texts)` : modèle chargé paresseusement, vecteurs normalisés, lots de 16.
-- `collection()` : collection Chroma `site`, espace `cosine`, dossier `RAG_DB` (défaut `db/`).
-- `search(query, k, rerank, pool=30)` :
-  1. Top 30 vectoriel (Chroma).
-  2. Top 30 BM25 (tokenisation minuscule sans accents), scores nuls écartés.
-  3. Fusion RRF : `score = Σ 1 / (60 + rang)`.
-  4. Reranker optionnel sur les 30 meilleurs candidats.
-  5. Retourne les `k` premiers : `{id, text, meta}`.
-- Le cache BM25 est invalidé lorsque le nombre de chunks change.
+- `embed(texts, kind="doc"|"query")` : modèle chargé paresseusement, vecteurs normalisés, lots de 16, **préfixe** selon `kind` (`prefixes()` : automatique pour les modèles e5 — `query: ` / `passage: ` —, surchargeable par `RAG_QUERY_PREFIX` / `RAG_DOC_PREFIX`, valeur vide admise).
+- `collection()` : collection Chroma `site`, espace `cosine`, dossier `RAG_DB` ; un client par dossier est mis en cache.
+- `check_index(col, writing, full)` : compare (modèle, préfixe de documents) à `index_meta.json`. Écart → arrêt explicite, sauf écriture avec `--full`. Index ancien sans fichier → avertissement unique ; en écriture, le fichier est créé.
+- `tokenize(text)` : minuscules, mots vides français retirés, mots d'un caractère retirés (sauf chiffres), **lemmatisation Snowball française** (`snowballstemmer`, repli sur les mots entiers s'il est absent), accents retirés. Sert à l'index BM25 (reconstruit en mémoire, aucune réindexation) et au dédoublonnage.
+- `retrieve(query, k, rerank, pool=30, mode, max_per_source)` → `{hits, best_sim, best_rerank}` :
+  1. `mode` = `hybrid` (défaut), `vector` ou `bm25`.
+  2. Top 30 vectoriel avec distances → `sim = 1 − distance` par extrait ; `best_sim` = meilleur voisin.
+  3. Top 30 BM25, scores nuls écartés.
+  4. Fusion RRF : `score = Σ 1 / (60 + rang)`.
+  5. **`dedupe`** : retire les extraits dont le corps (hors ligne de contexte) a une similarité de Jaccard ≥ 0,9 avec un mieux classé.
+  6. Reranker optionnel sur les 30 premiers (`rerank` ∈ [0, 1], sigmoïde du CrossEncoder) ; `best_rerank` = score du premier.
+  7. **`diversify`** : plafond par source (`RAG_MAX_PER_SOURCE`, défaut 3), complété par les écartés si moins de `k` résultats.
+- `should_abstain(res, min_sim, min_rerank)` → `(bool, raison)` : avec reranker, compare `best_rerank` à `RAG_MIN_RERANK` (0,01) ; sinon `best_sim` à `RAG_MIN_SIM` (0,30) ; sans signal, ne refuse pas. **Les seuils par défaut sont des points de départ, à calibrer avec `eval.py`.**
+- `search()` est conservée pour compatibilité (liste des extraits).
+- Le cache BM25 est invalidé lorsque le nombre de chunks ou le dossier change.
 
 ### 4.3 `llm.py` — abstraction LLM
 Interface unique : `complete(prompt, system=None, image_jpeg=None, max_tokens=1000) -> str`.
@@ -154,13 +160,18 @@ Interface unique : `complete(prompt, system=None, image_jpeg=None, max_tokens=10
 `LLM_MODEL` est **obligatoire** (aucun défaut). Extension : ajouter `_complete_xxx` et l'enregistrer dans `PROVIDERS`.
 
 ### 4.4 `ask.py` — réponse
-1. `search(question, k=6)`.
-2. Contexte : extraits numérotés `[n] (type) url` + texte.
-3. Prompt système : répondre en français, uniquement d'après les extraits, citer `[n]`, signaler l'absence d'information.
-4. Sortie : réponse + liste des sources. Mode interactif si aucune question n'est passée.
+1. `retrieve(question, k=6, rerank, max_per_source)`.
+2. `should_abstain` : si la pertinence est sous le seuil, **le LLM n'est pas appelé** ; sortie = message « aucune information pertinente » + raison + pages les plus proches (FR-023).
+3. Sinon, contexte : extraits numérotés `[n] (type) url` + texte.
+4. Prompt système : répondre en français, uniquement d'après les extraits, citer `[n]`, signaler l'absence d'information.
+5. Sortie : réponse + liste des sources. Mode interactif si aucune question n'est passée. Options : `--min-sim`, `--min-rerank`, `--max-per-source`, `--debug` (scores par extrait).
 
 ### 4.5 `eval.py` — évaluation
-Lit la feuille « Évaluation » (lignes 5 à 34 : question en A, fragment d'URL attendu en B), interroge `search(k=20)`, écrit le **rang** de la première URL correspondante en C (0 si absente), met à jour `k` (G2), enregistre un nouveau classeur et affiche le recall@k.
+Entrée : feuille « Évaluation » (lignes 5 à 34 : question en A, fragment d'URL attendu en B) ou CSV. Un `HORS-SUJET` en B marque une question sans réponse sur le site.
+1. Pour chaque configuration (une seule par défaut, ou cinq avec `--compare`) : `retrieve(k=20)`, rang de la première URL contenant le fragment attendu (0 si absent).
+2. Fonctions pures testées : `rank_of`, `compute_metrics` (recall@1/3/5/10, MRR), `calibration`, `recommend_threshold`.
+3. Affichage : tableau des configurations, questions échouées (avec les trois premières URLs remontées), hors-sujet non refusés, tableau de calibrage du seuil (faux refus / refus corrects) et seuil le plus strict sans faux refus.
+4. Sorties : classeur de résultats (rang en C, cellule vide pour les hors-sujet, `k` en G2), `--csv` (détail), `--min-recall X` (code de sortie 1 sous le seuil, pour la CI).
 
 ---
 
@@ -183,6 +194,7 @@ Lit la feuille « Évaluation » (lignes 5 à 34 : question en A, fragment d'URL
 |---|---|
 | `manifest.json` | `{ source: sha256 }` — état de l'index, clé `img:<chemin>` pour les images |
 | `images_cache.json` | `{ sha256 image: description }` |
+| `index_meta.json` | `{ embed_model, doc_prefix, query_prefix }` : modèle et préfixes de l'index (garde-fou FR-025) |
 | `chroma.sqlite3` et sous-dossiers | Base Chroma (textes, métadonnées, index HNSW) |
 
 L'index BM25 n'est **pas persisté**.
@@ -213,6 +225,11 @@ L'index BM25 n'est **pas persisté**.
 | `RAG_DB` | Dossier de l'index | `db` (relatif au répertoire courant) |
 | `RAG_EMBED_MODEL` | Modèle d'embeddings | `BAAI/bge-m3` |
 | `RAG_RERANK_MODEL` | Modèle de reranking | `BAAI/bge-reranker-v2-m3` |
+| `RAG_QUERY_PREFIX` / `RAG_DOC_PREFIX` | Préfixes ajoutés aux questions / aux documents avant l'embedding | automatiques pour e5, vides sinon |
+| `RAG_MIN_SIM` | Seuil de refus (similarité cosinus du meilleur extrait, sans reranker) | `0.30` |
+| `RAG_MIN_RERANK` | Seuil de refus (score du reranker, 0 à 1) | `0.01` |
+| `RAG_MAX_PER_SOURCE` | Extraits max par source (0 = sans plafond) | `3` |
+| `RAG_STEM_LANG` | Langue du lemmatiseur BM25 (`none` pour désactiver) | `french` |
 | `HF_HOME` | Cache des modèles Hugging Face | défaut HF (`/data/hf` en Docker) |
 
 Les variables sont lues dans l'environnement ou dans `.env` (`python-dotenv`).
@@ -234,6 +251,11 @@ Les variables sont lues dans l'environnement ou dans `.env` (`python-dotenv`).
 | D9 | `pymupdf4llm<2` | Version 2.x | La 2.0 est un paquet vide |
 | D10 | Images **optionnelles** | Toujours décrites | Coût et dépendance à un LLM multimodal |
 | D11 | Hachage SHA-256 par fichier | Date de modification | Fiable après un `jekyll build` qui régénère les dates |
+| D12 | **Refus avant le LLM**, sur un seuil de score | Laisser le LLM décider seul | Moins d'hallucinations, économie d'appels ; le seuil se calibre avec `eval.py` |
+| D13 | Lemmatiseur **Snowball** + mots vides | Mots entiers ; modèle linguistique lourd (spaCy) | Petit, pur Python, sans modèle à télécharger ; gain net sur les pluriels et dérivés |
+| D14 | Modèle d'embeddings noté dans `index_meta.json` | Métadonnées de la collection Chroma | Indépendant des limites de Chroma (métadonnées figées à la création) ; lisible et réparable à la main |
+| D15 | Dédoublonnage par **Jaccard** des mots, puis plafond par source avec complément | MMR sur les vecteurs | Pas de calcul vectoriel supplémentaire ; comportement prévisible et testable |
+| D16 | Évaluation à plusieurs configurations (`--compare`) | Une seule configuration | Permet de prouver l'apport de chaque brique avant de la garder |
 
 ---
 
@@ -285,11 +307,13 @@ Critères d'acceptation : indexation complète sans erreur sur le site réel ; r
 | Manifeste écrit en fin de traitement | Écriture incrémentale par fichier |
 | Changer `--base-url` exige `--full` | Stocker le chemin relatif et composer l'URL à la requête |
 | Cache BM25 basé sur le nombre de chunks seulement | Empreinte de contenu |
+| Seuils de refus par défaut non calibrés sur le site réel (modèles non disponibles à la rédaction) | T090 : renseigner des questions `HORS-SUJET`, lancer `eval.py`, fixer `RAG_MIN_SIM` / `RAG_MIN_RERANK` |
+| Le score du reranker est supposé être une sigmoïde (0 à 1) ; non vérifié avec le vrai modèle | Vérifier à la calibration ; adapter la grille si les scores sont des logits |
 | BM25 reconstruit à chaque processus | Persistance de l'index lexical |
 | CLI seule | API FastAPI + widget de chat hébergé à part (le site étant statique) |
 | Pas de mémoire de conversation | Reformulation de question avec historique |
 | Voie Anthropic non testée avec un appel réel | Test d'intégration optionnel avec clé de test |
-| Pas de suite de tests automatisée | Tests `pytest` reprenant le scénario de bout en bout |
+| Tests automatisés avec faux encodeur lexical et faux reranker (aucun vrai modèle) | Quelques tests d'intégration marqués « lents » avec `bge-m3` réel |
 
 ---
 

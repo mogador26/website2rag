@@ -31,10 +31,11 @@ Langue du contenu et des réponses : **français**. Tout tourne en local sauf l'
 | Fichier | Rôle |
 |---|---|
 | `index.py` | Extraction HTML/PDF/images, découpage par section, embeddings, écriture dans Chroma |
-| `common.py` | Embeddings, accès Chroma, recherche hybride (vecteurs + BM25, fusion RRF), reranker optionnel |
+| `common.py` | Embeddings (préfixes), accès Chroma, garde-fou du modèle (`index_meta.json`), BM25 lemmatisé, `retrieve()` (RRF, dédoublonnage, plafond par source, reranker), `should_abstain()` |
 | `llm.py` | Seul point d'accès au LLM : `complete(prompt, system, image_jpeg, max_tokens)` |
-| `ask.py` | Question → `search()` → `complete()` → réponse avec sources |
-| `eval.py` | Lit la feuille « Évaluation » du classeur, écrit le rang obtenu, calcule le recall@k |
+| `ask.py` | Question → `retrieve()` → refus si pertinence trop faible, sinon `complete()` → réponse avec sources |
+| `eval.py` | Questions (classeur ou CSV) → recall@k, MRR, échecs, refus, calibrage des seuils, `--compare`, `--csv`, `--min-recall` |
+| `tests/` | Suite `pytest` (faux encodeur lexical et faux reranker : aucun modèle à télécharger) |
 | `Dockerfile`, `docker-compose.yml` | Exécution en conteneur (PyTorch CPU, utilisateur non-root) |
 
 ## Commandes
@@ -45,13 +46,16 @@ python -m pip install -r requirements.txt
 cp .env.example .env                     # configurer LLM_PROVIDER / LLM_MODEL / LLM_API_KEY
 
 python index.py <dossier_site> --base-url https://monsite.fr [--full] [--fast-pdf] [--no-pdf] [--images] [--exclude 'motif/*']
-python ask.py "question" [--rerank] [-k 6]
-python eval.py rag_site_statique.xlsx [--k 5] [--rerank]
+python ask.py "question" [--rerank] [-k 6] [--debug] [--min-sim X] [--min-rerank X] [--max-per-source N]
+python eval.py rag_site_statique.xlsx [--k 5] [--rerank] [--compare] [--csv detail.csv] [--min-recall 0.8]
+
+python -m pip install -r requirements-dev.txt && python -m pytest -q     # ~50 tests, quelques secondes
 ```
 
-Il n'y a **pas de suite de tests automatisée**. Avant de rendre un changement, au minimum :
-`python -m py_compile *.py`, puis un test de bout en bout sur un mini-site (2 pages HTML, 1 PDF)
-en remplaçant la fonction `embed` par un faux encodeur déterministe (évite de télécharger `bge-m3`, ~2 Go).
+**Avant de rendre un changement** : `python -m pytest -q`. Les tests utilisent un faux encodeur (sac de mots haché)
+et un faux reranker (`tests/conftest.py`) : ils vérifient la **mécanique**, pas la **qualité** de la recherche.
+Tout changement qui touche la recherche (chunks, fusion, seuils, tokenisation, modèles) se **mesure avec `eval.py`**
+sur de vraies questions, avant et après ; ne pas se fier aux seuls tests.
 
 ## Règles à respecter
 
@@ -71,6 +75,15 @@ en remplaçant la fonction `embed` par un faux encodeur déterministe (évite de
   identifiants) ou du modèle d'embeddings impose un `--full`. Le signaler dans le README.
 
 ## Pièges connus
+
+- **Seuils de refus** (`RAG_MIN_SIM` 0,30 ; `RAG_MIN_RERANK` 0,01) : valeurs de départ **non calibrées** sur le site réel.
+  Un seuil trop haut refuse à tort (faux refus), trop bas laisse passer le hors-sujet. Calibrer avec des questions
+  `HORS-SUJET` dans `eval.py`. La similarité cosinus n'a pas la même échelle d'un modèle d'embeddings à l'autre.
+- `embed(texts, kind)` : `kind="query"` pour une question, `"doc"` (défaut) pour l'indexation. Ne jamais embedder une
+  question avec `kind="doc"` (préfixes e5). `index_meta.json` mémorise le modèle et le préfixe de documents : si l'un change,
+  la recherche et l'indexation incrémentale s'arrêtent ; `index.py --full` reconstruit.
+- `tokenize()` sert au BM25 **et** au dédoublonnage ; changer le lemmatiseur ou les mots vides n'exige pas de réindexer.
+- `retrieve()` renvoie `{hits, best_sim, best_rerank}` ; `search()` ne renvoie que les extraits (compatibilité).
 
 - Le dossier de base `db/` est **relatif au répertoire courant** ; `RAG_DB` permet de fixer un chemin absolu.
 - Les fichiers **exclus** (`--no-pdf`, `--exclude`) ne sont pas traités mais **restent dans l'index** ;

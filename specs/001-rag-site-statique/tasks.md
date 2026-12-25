@@ -41,15 +41,26 @@ Dérivées de [`spec.md`](spec.md) et [`plan.md`](plan.md). `[x]` = réalisé, `
 - [x] T075 Manifeste et cache illisibles reconstruits avec avertissement — FR-021, AS8.6
 - [x] T076 `--full` exécuté seulement après validation du dossier — FR-022, AS8.7
 - [x] T077 Vérification manuelle sur mini-site (lien cassé, PDF corrompu, image absente, `node_modules`, `venv`, `.txt` en Windows-1252, `.md` avec en-tête) — SC-006
-- [ ] T078 [P] Convertir ce scénario de T077 en tests `pytest` automatisés (rattaché à T050)
+- [x] T078 [P] Convertir ce scénario de T077 en tests `pytest` automatisés (fait avec T087)
+
+## Phase 5c — Qualité de la recherche (US9 à US13)
+- [x] T080 **Évaluation enrichie** : recall@1/3/5/10, MRR, échecs détaillés, questions `HORS-SUJET`, calibrage, `--compare`, `--csv`, `--min-recall`, entrée CSV — FR-028, AS13.1–13.5
+- [x] T081 Refus de répondre sous seuil dans `ask.py` (`RAG_MIN_SIM`, `RAG_MIN_RERANK`, options, `--debug`) — FR-023, AS9.1–9.3
+- [x] T082 BM25 lemmatisé (Snowball français), mots vides, nombres conservés, désactivable — FR-024, AS10.1–10.3
+- [x] T083 Garde-fou du modèle d'embeddings (`index_meta.json`, `--full`, index ancien) — FR-025, AS11.1–11.3
+- [x] T084 Préfixes `query:`/`passage:` (auto pour e5) et variables de surcharge — FR-026, AS11.4
+- [x] T085 Dédoublonnage (Jaccard) et plafond par source avec complément — FR-027, AS12.1–12.2
+- [x] T086 `retrieve()` exposant `best_sim`, `best_rerank`, scores par extrait, modes `vector`/`bm25`/`hybrid` — FR-007, FR-023
+- [x] T087 Tests `pytest` (51) : indexation, récupération, garde-fou, refus, évaluation — T050 (en partie), T078
 
 ## Phase 6 — Qualité (à faire)
-- [ ] T050 [P] Suite `pytest` reprenant les scénarios AS2.1–2.4, AS3.1–3.4, AS4.3–4.4 avec faux encodeur déterministe (mini-site : 2 HTML + 1 PDF) — Constitution VI
+- [ ] T090 **Calibrer les seuils sur le site réel** : ajouter des questions `HORS-SUJET` au classeur, lancer `eval.py` (avec et sans `--rerank`), fixer `RAG_MIN_SIM` / `RAG_MIN_RERANK` — SC-005
+- [x] T050 [P] Suite `pytest` reprenant les scénarios AS2.1–2.4, AS3.1–3.4 avec faux encodeur déterministe (mini-site) — Constitution VI *(fait avec T087 ; reste AS4.3–4.4 pour `llm.py`, voir T051)*
 - [ ] T051 [P] Test de `llm.py` contre un faux serveur compatible OpenAI (texte, image, modèle manquant)
 - [ ] T052 Test d'intégration optionnel de la voie `anthropic` avec une clé de test — AS4.2 *(voie jamais testée avec un appel réel)*
 - [ ] T053 Constituer le jeu d'**au moins 30 questions réelles** et mesurer le recall@5 de référence — SC-001
-- [ ] T054 Mesurer SC-003 et SC-005 (citations valides ; refus hors sujet) sur ce jeu — `[NEEDS CLARIFICATION]` méthode
-- [ ] T055 Intégration continue : `py_compile`, `pytest`, build Docker
+- [ ] T054 Mesurer SC-003 (citations valides) et SC-005 (refus hors sujet, via les questions `HORS-SUJET` de `eval.py`) sur ce jeu
+- [ ] T055 Intégration continue : `pytest`, `eval.py --min-recall`, build Docker
 
 ## Phase 7 — Évolutions candidates (à arbitrer, voir spec §8)
 - [ ] T060 OCR des PDF scannés (Tesseract / `ocrmypdf` / modèle de vision) + installation dans l'image Docker

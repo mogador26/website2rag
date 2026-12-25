@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from common import DB_DIR, collection, embed
+from common import DB_DIR, check_index, collection, embed
 from llm import complete
 
 MAX_CHARS = 1800        # ~450 tokens en français
@@ -276,6 +276,7 @@ def main():
                  "construit (jekyll build -> _site/ par défaut) ou d'un dossier de documents.")
 
     col = collection()
+    check_index(col, writing=True, full=args.full)   # refuse de mélanger deux modèles d'embeddings
     if args.full:   # seulement une fois le dossier validé : une erreur de chemin ne doit pas vider l'index
         for key in set(m["source"] for m in col.get(include=["metadatas"])["metadatas"]):
             col.delete(where={"source": key})
